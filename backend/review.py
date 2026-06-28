@@ -23,7 +23,7 @@ Instructions:
 - Maximum 3 bullet points.
 - Do NOT write paragraphs.
 - Do NOT explain too much.
-- If the code is correct, say "Looks good".
+
 
 Return format:
 

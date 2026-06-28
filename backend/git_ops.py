@@ -3,17 +3,49 @@ import os
 import time
 import requests
 from dotenv import load_dotenv
+from datetime import datetime
 
 load_dotenv()
 
 
-# Clone repository
+# ---------------- DELETE OLD AI BRANCHES ----------------
+def delete_old_ai_branches(repo_path):
+
+    repo = git.Repo(repo_path)
+
+    try:
+        origin = repo.remote(name="origin")
+    except:
+        origin = None
+
+    current_branch = repo.active_branch.name
+
+    for branch in repo.branches:
+
+        if branch.name.startswith("ai-fix-") and branch.name != current_branch:
+
+            try:
+
+                if origin:
+                    try:
+                        origin.push(refspec=f":{branch.name}")
+                    except:
+                        pass
+
+                repo.git.branch("-D", branch.name)
+
+                print("Deleted old branch:", branch.name)
+
+            except Exception as e:
+                print("Branch delete skipped:", e)
+
+
+# ---------------- CLONE REPOSITORY ----------------
 def clone_repo(repo_url):
 
     repo_name = repo_url.split("/")[-1].replace(".git", "")
     repo_path = os.path.join("repos", repo_name)
 
-    # if repo already exists, reuse it
     if os.path.exists(repo_path):
         print("Repo already exists:", repo_path)
         return repo_path
@@ -25,7 +57,7 @@ def clone_repo(repo_url):
     return repo_path
 
 
-# Update or create file
+# ---------------- UPDATE FILE ----------------
 def update_file(file_path, content):
 
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
@@ -36,12 +68,163 @@ def update_file(file_path, content):
     print("File updated:", file_path)
 
 
-# Commit changes, push branch, and create PR
-def create_pr(repo_path, repo_url, issue_title):
+# ---------------- AI WIKI UPDATE ----------------
+# ---------------- AI WIKI UPDATE ----------------
+def update_ai_wiki(repo_path, repo_url, issue_title, branch_name, pr_url, task_type, files_changed, review):
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    entry = f"""
+## 🧾 Issue
+{issue_title}
+
+**Time:** {timestamp}
+
+**Branch:** {branch_name}
+
+**Pull Request:** {pr_url}
+
+### 🔧 Task Type
+{task_type}
+
+### 📂 Files Modified
+{files_changed}
+
+### 🤖 AI Review
+{review}
+
+---
+
+"""
+
+    # ---------- LOCAL LOG ----------
+    try:
+        log_file = os.path.join(repo_path, "AI_AGENT_LOG.md")
+
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(entry)
+
+        print("Local AI log updated")
+
+    except Exception as e:
+        print("Local log error:", e)
+
+    # ---------- GITHUB WIKI ----------
+    try:
+
+        wiki_repo_url = repo_url.replace(".git", ".wiki.git")
+        wiki_path = os.path.join(repo_path, "repo_wiki")
+
+        # Clone wiki if not exists
+        if not os.path.exists(wiki_path):
+            print("Cloning wiki...")
+            git.Repo.clone_from(wiki_repo_url, wiki_path)
+
+        wiki_repo = git.Repo(wiki_path)
+
+        # Pull latest changes
+        try:
+            wiki_repo.git.pull("origin", "master")
+        except Exception as e:
+            print("Wiki pull skipped:", e)
+
+        wiki_file = os.path.join(wiki_path, "Home.md")
+
+        # Create file if missing
+        if not os.path.exists(wiki_file):
+            open(wiki_file, "w").close()
+
+        with open(wiki_file, "a", encoding="utf-8") as f:
+            f.write(entry)
+
+        wiki_repo.git.add(A=True)
+        wiki_repo.index.commit("Update AI Agent Wiki Log")
+        wiki_repo.remote(name="origin").push()
+
+        print("GitHub Wiki updated")
+
+    except Exception as e:
+        print("Wiki update failed:", e)
+
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    entry = f"""
+## 🧾 Issue
+{issue_title}
+
+**Time:** {timestamp}
+
+**Branch:** {branch_name}
+
+**Pull Request:** {pr_url}
+
+### 🔧 Task Type
+{task_type}
+
+### 📂 Files Modified
+{files_changed}
+
+### 🤖 AI Review
+{review}
+
+---
+
+"""
+
+    # ---------- LOCAL LOG ----------
+    try:
+        log_file = os.path.join(repo_path, "AI_AGENT_LOG.md")
+
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(entry)
+
+        print("Local AI log updated")
+
+    except Exception as e:
+        print("Local log error:", e)
+
+    # ---------- GITHUB WIKI ----------
+# ---------- GITHUB WIKI ----------
+try:
+
+    wiki_repo_url = repo_url.replace(".git", ".wiki.git")
+    wiki_path = "repo_wiki"
+
+    if not os.path.exists(wiki_path):
+        git.Repo.clone_from(wiki_repo_url, wiki_path)
+
+    wiki_repo = git.Repo(wiki_path)
+
+    # pull latest changes to avoid push conflicts
+    try:
+        wiki_repo.git.pull("origin", "master")
+    except:
+        pass
+
+    wiki_file = os.path.join(wiki_path, "Home.md")
+
+    with open(wiki_file, "a", encoding="utf-8") as f:
+        f.write(entry)
+
+    wiki_repo.git.add(A=True)
+    wiki_repo.index.commit("Update AI Agent Wiki Log")
+    wiki_repo.remote(name="origin").push()
+
+    print("GitHub Wiki updated")
+
+except Exception as e:
+    print("Wiki update failed:", e)
+
+
+
+# ---------------- CREATE PR ----------------
+def create_pr(repo_path, repo_url, issue_title, task_type="CODE_CHANGE", files_changed="- unknown", review="Auto generated fix"):
 
     repo = git.Repo(repo_path)
 
-    # unique branch name
+    delete_old_ai_branches(repo_path)
+
     branch_name = f"ai-fix-{int(time.time())}"
 
     repo.git.checkout("-b", branch_name)
@@ -55,8 +238,6 @@ def create_pr(repo_path, repo_url, issue_title):
     origin.push(branch_name)
 
     print("Branch pushed:", branch_name)
-
-    # ---------- CREATE PULL REQUEST ----------
 
     token = os.getenv("GITHUB_TOKEN")
 
@@ -90,6 +271,17 @@ def create_pr(repo_path, repo_url, issue_title):
 
         print("Pull Request created:", pr_url)
 
+        update_ai_wiki(
+            repo_path,
+            repo_url,
+            issue_title,
+            branch_name,
+            pr_url,
+            task_type,
+            files_changed,
+            review
+        )
+
         return pr_number
 
     else:
@@ -97,7 +289,7 @@ def create_pr(repo_path, repo_url, issue_title):
         return None
 
 
-# ---------- ADD AI REVIEW COMMENT ----------
+# ---------------- ADD AI REVIEW COMMENT ----------------
 def add_pr_comment(repo_url, pr_number, review):
 
     token = os.getenv("GITHUB_TOKEN")

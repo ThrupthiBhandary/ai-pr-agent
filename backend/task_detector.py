@@ -16,6 +16,7 @@ CODE_CHANGE
 Definitions:
 
 CREATE_FILE → ONLY when a NEW file name is explicitly mentioned to create.
+Example: "create contact.html"
 
 DELETE_FILE → user wants to delete an entire file
 Example: "delete contact.html"

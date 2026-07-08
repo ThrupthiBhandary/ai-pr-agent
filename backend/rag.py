@@ -1,47 +1,45 @@
 import os
-from sentence_transformers import SentenceTransformer
-import chromadb
+from collections import defaultdict
 
-# ----------------------------
-# Embedding model
-# ----------------------------
+import chromadb
+from sentence_transformers import SentenceTransformer
+
+# --------------------------------------------------
+# Embedding Model
+# --------------------------------------------------
 
 model = SentenceTransformer("all-MiniLM-L6-v2")
 
-# ----------------------------
-# Persistent Vector DB
-# ----------------------------
+# --------------------------------------------------
+# ChromaDB
+# --------------------------------------------------
 
 client = chromadb.PersistentClient(path="vector_db")
 
-collection = client.get_or_create_collection(name="repo_code")
+collection = client.get_or_create_collection("repo_code")
 
-# ----------------------------
-# Folders to ignore
-# ----------------------------
+# --------------------------------------------------
+# Configuration
+# --------------------------------------------------
 
 IGNORE_DIRS = {
-    "node_modules",
     ".git",
-    ".next",
-    "dist",
-    "build",
-    "__pycache__",
     ".venv",
     "venv",
+    "__pycache__",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
     "vector_db"
 }
 
-# ----------------------------
-# File extensions
-# ----------------------------
-
 CODE_EXTENSIONS = (
+    ".py",
     ".js",
     ".ts",
     ".jsx",
     ".tsx",
-    ".py",
     ".java",
     ".cpp",
     ".c",
@@ -51,62 +49,49 @@ CODE_EXTENSIONS = (
     ".md"
 )
 
-# ----------------------------
-# Chunk settings
-# ----------------------------
+CHUNK_LINES = 30
+CHUNK_OVERLAP = 8
 
-CHUNK_LINES = 25      # lines per chunk
-CHUNK_OVERLAP = 5    # overlapping lines
-
-
-# ----------------------------
-# Split file into chunks
-# ----------------------------
+# --------------------------------------------------
+# Chunk file
+# --------------------------------------------------
 
 def chunk_text(text):
 
-    lines = text.split("\n")
+    lines = text.splitlines()
 
     chunks = []
 
-    start = 0
+    step = CHUNK_LINES - CHUNK_OVERLAP
 
-    while start < len(lines):
+    for start in range(0, len(lines), step):
 
-        end = start + CHUNK_LINES
+        chunk = "\n".join(lines[start:start + CHUNK_LINES])
 
-        chunk = "\n".join(lines[start:end])
-
-        if len(chunk.strip()) > 20:
+        if chunk.strip():
             chunks.append(chunk)
-
-        start += CHUNK_LINES - CHUNK_OVERLAP
 
     return chunks
 
 
-# ----------------------------
-# Should skip file
-# ----------------------------
+# --------------------------------------------------
+# Ignore folders
+# --------------------------------------------------
 
 def should_skip(path):
 
-    for ignore in IGNORE_DIRS:
-        if ignore in path:
-            return True
-
-    return False
+    return any(folder in path for folder in IGNORE_DIRS)
 
 
-# ----------------------------
-# INDEX REPOSITORY
-# ----------------------------
+# --------------------------------------------------
+# Index Repository
+# --------------------------------------------------
 
 def index_repo(repo_path):
 
-    print("\n----- RAG INDEXING STARTED -----")
+    print("\n========== INDEXING REPOSITORY ==========")
 
-    indexed_chunks = 0
+    indexed = 0
 
     for root, dirs, files in os.walk(repo_path):
 
@@ -124,83 +109,86 @@ def index_repo(repo_path):
 
             try:
 
-                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                with open(path, encoding="utf-8", errors="ignore") as f:
                     content = f.read()
 
                 chunks = chunk_text(content)
 
-                for i, chunk in enumerate(chunks):
+                if not chunks:
+                    continue
 
-                    embedding = model.encode(chunk).tolist()
+                embeddings = model.encode(chunks).tolist()
 
-                    chunk_id = f"{path}_chunk_{i}"
+                for i, (chunk, emb) in enumerate(zip(chunks, embeddings)):
 
                     collection.upsert(
-                        embeddings=[embedding],
+                        ids=[f"{path}_{i}"],
+                        embeddings=[emb],
                         documents=[chunk],
                         metadatas=[{
                             "file": path,
                             "chunk": i
-                        }],
-                        ids=[chunk_id]
+                        }]
                     )
 
-                    indexed_chunks += 1
+                    indexed += 1
 
-                print(f"Indexed: {path} | chunks: {len(chunks)}")
+                print(f"Indexed {file} ({len(chunks)} chunks)")
 
             except Exception as e:
 
-                print("Skipping:", path)
+                print("Skipping:", path, e)
 
-    print("Total chunks indexed:", indexed_chunks)
+    print(f"\nIndexed {indexed} chunks")
+    print("=========================================\n")
 
-    print("----- RAG INDEXING COMPLETED -----\n")
 
-
-# ----------------------------
-# SEARCH RELEVANT FILE
-# ----------------------------
+# --------------------------------------------------
+# Retrieve Relevant File
+# --------------------------------------------------
 
 def retrieve_file(issue, repo_path):
 
-    print("\n----- RAG SEARCH -----")
-    print("Query:", issue)
+    print("\n========== RAG SEARCH ==========")
+    print("Issue:", issue)
 
-    # index repo if DB empty
     if collection.count() == 0:
-        print("Vector DB empty → indexing repository")
+        print("Vector DB empty -> indexing...")
         index_repo(repo_path)
 
     query_embedding = model.encode(issue).tolist()
 
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=5
+        n_results=10
     )
 
-    if not results or not results.get("metadatas") or not results["metadatas"][0]:
+    if not results["metadatas"]:
 
-        print("No relevant file found")
+        print("No matches found.")
         return None
 
-    files = []
+    scores = defaultdict(int)
 
     for meta in results["metadatas"][0]:
 
-        file = meta["file"]
+        scores[meta["file"]] += 1
 
-        if file not in files:
-            files.append(file)
+    ranked = sorted(
+        scores.items(),
+        key=lambda x: x[1],
+        reverse=True
+    )
 
-    print("\nTop matching files:")
+    print("\nTop Ranked Files:")
 
-    for f in files:
-        print(" →", f)
+    for file, score in ranked:
 
-    selected = files[0]
+        print(f"{score} matches -> {file}")
 
-    print("\nSelected file:", selected)
-    print("----------------------\n")
+    selected = ranked[0][0]
+
+    print("\nSelected File:", selected)
+    print("===============================\n")
 
     return selected

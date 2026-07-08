@@ -1,52 +1,69 @@
-import requests
-
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL = "qwen2.5-coder:1.5b"
+import re
 
 
 def detect_task(issue_title, issue_body):
 
-    prompt = f"""
-Classify the GitHub issue into ONE of these categories:
+    text = f"{issue_title} {issue_body}".lower()
 
-CREATE_FILE
-DELETE_FILE
-CODE_CHANGE
+    print("\n========== TASK DETECTOR ==========")
+    print("Input:", text)
 
-Definitions:
+    # -------------------------------------------------
+    # CREATE FILE
+    # -------------------------------------------------
 
-CREATE_FILE → ONLY when a NEW file name is explicitly mentioned to create.
-Example: "create contact.html"
+    create_patterns = [
+        r"\bcreate\b",
+        r"\badd new file\b",
+        r"\bgenerate\b",
+        r"\bmake\b",
+        r"\bnew file\b"
+    ]
 
-DELETE_FILE → user wants to delete an entire file
-Example: "delete contact.html"
+    for pattern in create_patterns:
+        if re.search(pattern, text):
+            print("Detected: CREATE_FILE")
+            print("===================================\n")
+            return "CREATE_FILE"
 
-CODE_CHANGE → any bug fix, feature request, refactor, or modification in the codebase.
+    # -------------------------------------------------
+    # DELETE FILE
+    # -------------------------------------------------
 
-Issue Title:
-{issue_title}
+    delete_patterns = [
+        r"\bdelete\b",
+        r"\bremove\b",
+        r"\berase\b"
+    ]
 
-Issue Description:
-{issue_body}
+    for pattern in delete_patterns:
+        if re.search(pattern, text):
+            print("Detected: DELETE_FILE")
+            print("===================================\n")
+            return "DELETE_FILE"
 
-Return ONLY the category name.
-"""
+    # -------------------------------------------------
+    # UPDATE SPECIFIC FILE
+    # -------------------------------------------------
 
-    response = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": MODEL,
-            "prompt": prompt,
-            "stream": False
-        }
-    )
+    update_patterns = [
+        r"\bupdate\b",
+        r"\bmodify\b",
+        r"\bedit\b",
+        r"\bchange\b"
+    ]
 
-    result = response.json()["response"].upper()
+    for pattern in update_patterns:
+        if re.search(pattern, text):
+            print("Detected: UPDATE_FILE")
+            print("===================================\n")
+            return "UPDATE_FILE"
 
-    if "CREATE_FILE" in result:
-        return "CREATE_FILE"
+    # -------------------------------------------------
+    # EVERYTHING ELSE
+    # -------------------------------------------------
 
-    if "DELETE_FILE" in result:
-        return "DELETE_FILE"
+    print("Detected: CODE_CHANGE")
+    print("===================================\n")
 
     return "CODE_CHANGE"
